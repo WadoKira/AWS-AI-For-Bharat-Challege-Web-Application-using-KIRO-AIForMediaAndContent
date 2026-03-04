@@ -17,6 +17,21 @@ export interface Config {
   jwtSecret: string;
   encryptionKey: string;
   
+  // AWS Configuration
+  aws: {
+    region: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+    bedrock: {
+      modelId: string;
+      embeddingModelId: string;
+    };
+    s3: {
+      bucket: string;
+      region: string;
+    };
+  };
+  
   // Neo4j Configuration
   neo4j: {
     uri: string;
@@ -94,6 +109,20 @@ function validateConfig(): Config {
     
     jwtSecret: process.env.JWT_SECRET!,
     encryptionKey: process.env.ENCRYPTION_KEY!,
+    
+    aws: {
+      region: process.env.AWS_REGION || 'us-east-1',
+      accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+      bedrock: {
+        modelId: process.env.BEDROCK_MODEL_ID || 'anthropic.claude-v2',
+        embeddingModelId: process.env.BEDROCK_EMBEDDING_MODEL_ID || 'amazon.titan-embed-text-v1'
+      },
+      s3: {
+        bucket: process.env.AWS_S3_BUCKET || 'bharatcontent-production',
+        region: process.env.AWS_S3_REGION || 'us-east-1'
+      }
+    },
     
     neo4j: {
       uri: process.env.NEO4J_URI!,

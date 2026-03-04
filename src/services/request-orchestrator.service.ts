@@ -24,6 +24,14 @@ import { PersonalizationService } from './personalization.service';
 import { FormatTransformationService } from './format-transformation.service';
 import { AccessibilityService } from './accessibility.service';
 import { DistributionService } from './distribution.service';
+import { progressTrackingService, ProgressUpdate, ProcessingStage } from './progress-tracking.service';
+import { 
+  requestPrioritizationService, 
+  UserTier, 
+  UrgencyLevel,
+  PrioritizationResult 
+} from './request-prioritization.service';
+import { slaMonitoringService, SLAMetrics } from './sla-monitoring.service';
 
 export enum OperationType {
   CONTENT_INGESTION = 'content_ingestion',
@@ -43,6 +51,9 @@ export interface RequestSubmission {
   payload: any;
   priority?: RequestPriority;
   maxRetries?: number;
+  userTier?: UserTier;
+  urgencyLevel?: UrgencyLevel;
+  fileSize?: number;
 }
 
 export interface RequestTrackingInfo {
@@ -52,6 +63,8 @@ export interface RequestTrackingInfo {
   estimatedCompletionTime?: Date;
   result?: any;
   error?: string;
+  progressDetails?: ProgressUpdate;
+  prioritization?: PrioritizationResult;
 }
 
 export interface SystemMetrics {
@@ -59,6 +72,7 @@ export interface SystemMetrics {
   pool: PoolMetrics;
   workers: WorkerStats[];
   systemHealth: 'healthy' | 'degraded' | 'critical';
+  slaMetrics?: Map<OperationType, SLAMetrics>;
 }
 
 class RequestOrchestratorService {
@@ -119,6 +133,12 @@ class RequestOrchestratorService {
     // Connect to request queue
     await requestQueueService.connect();
 
+    // Connect to progress tracking service
+    await progressTrackingService.connect();
+
+    // Connect to SLA monitoring service
+    await slaMonitoringService.connect();
+
     // Start worker pool
     await this.workerPool.start();
 
@@ -136,6 +156,12 @@ class RequestOrchestratorService {
     // Stop worker pool
     await this.workerPool.stop();
 
+    // Disconnect from SLA monitoring service
+    await slaMonitoringService.disconnect();
+
+    // Disconnect from progress tracking service
+    await progressTrackingService.disconnect();
+
     // Disconnect from request queue
     await requestQueueService.disconnect();
 
@@ -149,10 +175,40 @@ class RequestOrchestratorService {
   async submitRequest(submission: RequestSubmission): Promise<QueuedRequest> {
     this.ensureInitialized();
 
-    const { userId, operation, payload, priority, maxRetries } = submission;
+    const { userId, operation, payload, maxRetries, userTier, urgencyLevel, fileSize } = submission;
+    let { priority } = submission;
 
     // Generate a content ID if not provided
     const contentId = payload.contentId || `content-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+    // Calculate priority using prioritization service if user tier and urgency are provided
+    let prioritizationResult: PrioritizationResult | undefined;
+    if (userTier && urgencyLevel) {
+      const queueSize = await requestQueueService.getQueueSize();
+      const poolMetrics = this.workerPool.getMetrics();
+      
+      prioritizationResult = requestPrioritizationService.calculatePriority({
+        userId,
+        userTier,
+        urgencyLevel,
+        requestType: operation,
+        fileSize,
+        queueSize,
+        systemLoad: poolMetrics.cpuUsage
+      });
+
+      priority = prioritizationResult.priority;
+
+      logger.info('Request prioritized', {
+        userId,
+        operation,
+        userTier,
+        urgencyLevel,
+        calculatedPriority: priority,
+        score: prioritizationResult.score,
+        reasoning: prioritizationResult.reasoning
+      });
+    }
 
     // Enqueue the request
     const request = await requestQueueService.enqueueRequest(
@@ -164,11 +220,19 @@ class RequestOrchestratorService {
       maxRetries || 3
     );
 
+    // Initialize progress tracking for the request
+    const totalSteps = this.getTotalStepsForOperation(operation);
+    await progressTrackingService.initializeProgress(request.id, totalSteps, fileSize);
+
     logger.info('Request submitted', {
       requestId: request.id,
       userId,
       operation,
-      priority: request.priority
+      priority: request.priority,
+      prioritization: prioritizationResult ? {
+        score: prioritizationResult.score,
+        estimatedWaitTime: prioritizationResult.estimatedWaitTime
+      } : undefined
     });
 
     return request;
@@ -186,9 +250,14 @@ class RequestOrchestratorService {
       return null;
     }
 
+    // Get progress details
+    const progressDetails = await progressTrackingService.getProgress(requestId);
+
     // Calculate progress based on status
     let progress = 0;
-    if (request.status === 'queued') {
+    if (progressDetails) {
+      progress = progressDetails.progress;
+    } else if (request.status === 'queued') {
       progress = 0;
     } else if (request.status === 'processing') {
       progress = 50;
@@ -198,9 +267,11 @@ class RequestOrchestratorService {
       progress = 0;
     }
 
-    // Estimate completion time based on queue metrics
+    // Estimate completion time
     let estimatedCompletionTime: Date | undefined;
-    if (request.status === 'queued' || request.status === 'processing') {
+    if (progressDetails?.estimatedCompletionTime) {
+      estimatedCompletionTime = progressDetails.estimatedCompletionTime;
+    } else if (request.status === 'queued' || request.status === 'processing') {
       const metrics = await requestQueueService.getMetrics();
       const avgProcessingTime = metrics.averageProcessingTime || 30000; // Default 30 seconds
       const queueSize = await requestQueueService.getQueueSize();
@@ -215,7 +286,8 @@ class RequestOrchestratorService {
       status: request.status,
       progress,
       estimatedCompletionTime,
-      error: request.error
+      error: request.error,
+      progressDetails: progressDetails || undefined
     };
   }
 
@@ -239,6 +311,7 @@ class RequestOrchestratorService {
     const queueMetrics = await requestQueueService.getMetrics();
     const poolMetrics = this.workerPool.getMetrics();
     const workerStats = this.workerPool.getWorkerStats();
+    const slaMetrics = await slaMonitoringService.getAllMetrics();
 
     // Determine system health
     let systemHealth: 'healthy' | 'degraded' | 'critical' = 'healthy';
@@ -253,7 +326,8 @@ class RequestOrchestratorService {
       queue: queueMetrics,
       pool: poolMetrics,
       workers: workerStats,
-      systemHealth
+      systemHealth,
+      slaMetrics
     };
   }
 
@@ -261,49 +335,94 @@ class RequestOrchestratorService {
    * Process a request (called by worker pool)
    */
   private async processRequest(request: QueuedRequest): Promise<any> {
+    const startTime = Date.now();
+
     logger.info('Processing request', {
       requestId: request.id,
       operation: request.operation
     });
 
     try {
+      // Update progress to processing stage
+      await progressTrackingService.updateProgress(request.id, {
+        stage: ProcessingStage.ANALYZING,
+        currentStep: `Processing ${request.operation}`,
+        completedSteps: 1
+      });
+
+      let result: any;
+
       switch (request.operation) {
         case OperationType.CONTENT_INGESTION:
-          return await this.processContentIngestion(request);
+          result = await this.processContentIngestion(request);
+          break;
         
         case OperationType.LANGUAGE_DETECTION:
-          return await this.processLanguageDetection(request);
+          result = await this.processLanguageDetection(request);
+          break;
         
         case OperationType.SEMANTIC_ANALYSIS:
-          return await this.processSemanticAnalysis(request);
+          result = await this.processSemanticAnalysis(request);
+          break;
         
         case OperationType.GENOME_CREATION:
-          return await this.processGenomeCreation(request);
+          result = await this.processGenomeCreation(request);
+          break;
         
         case OperationType.PERSONALIZATION:
-          return await this.processPersonalization(request);
+          result = await this.processPersonalization(request);
+          break;
         
         case OperationType.FORMAT_TRANSFORMATION:
-          return await this.processFormatTransformation(request);
+          result = await this.processFormatTransformation(request);
+          break;
         
         case OperationType.ACCESSIBILITY_ENHANCEMENT:
-          return await this.processAccessibilityEnhancement(request);
+          result = await this.processAccessibilityEnhancement(request);
+          break;
         
         case OperationType.CONTENT_DISTRIBUTION:
-          return await this.processContentDistribution(request);
+          result = await this.processContentDistribution(request);
+          break;
         
         case OperationType.FULL_PIPELINE:
-          return await this.processFullPipeline(request);
+          result = await this.processFullPipeline(request);
+          break;
         
         default:
           throw new Error(`Unknown operation type: ${request.operation}`);
       }
+
+      // Mark progress as completed
+      await progressTrackingService.completeProgress(request.id);
+
+      // Record SLA completion
+      const completionTime = Date.now() - startTime;
+      await slaMonitoringService.recordCompletion(
+        request.id,
+        request.operation as OperationType,
+        completionTime
+      );
+
+      return result;
     } catch (error: any) {
       logger.error('Error processing request', {
         requestId: request.id,
         operation: request.operation,
         error: error.message
       });
+
+      // Mark progress as failed
+      await progressTrackingService.failProgress(request.id, error.message);
+
+      // Record SLA completion (even for failures)
+      const completionTime = Date.now() - startTime;
+      await slaMonitoringService.recordCompletion(
+        request.id,
+        request.operation as OperationType,
+        completionTime
+      );
+
       throw error;
     }
   }
@@ -406,6 +525,23 @@ class RequestOrchestratorService {
       accessibleContents,
       distributionResult
     };
+  }
+
+  private getTotalStepsForOperation(operation: OperationType): number {
+    // Define total steps for each operation type
+    const stepsMap: Record<OperationType, number> = {
+      [OperationType.CONTENT_INGESTION]: 3,
+      [OperationType.LANGUAGE_DETECTION]: 2,
+      [OperationType.SEMANTIC_ANALYSIS]: 4,
+      [OperationType.GENOME_CREATION]: 3,
+      [OperationType.PERSONALIZATION]: 3,
+      [OperationType.FORMAT_TRANSFORMATION]: 4,
+      [OperationType.ACCESSIBILITY_ENHANCEMENT]: 5,
+      [OperationType.CONTENT_DISTRIBUTION]: 3,
+      [OperationType.FULL_PIPELINE]: 20
+    };
+
+    return stepsMap[operation] || 3;
   }
 
   private ensureInitialized(): void {

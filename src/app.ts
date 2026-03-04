@@ -18,6 +18,9 @@ import previewRoutes from '@/services/preview.routes';
 import validationRoutes from '@/services/validation.routes';
 import distributionRoutes from '@/services/distribution.routes';
 import { requestOrchestratorRoutes } from '@/services/request-orchestrator.routes';
+import { authenticationRoutes } from '@/services/authentication.routes';
+import { apiGatewayRoutes, apiGatewayController } from '@/services/api-gateway.routes';
+import { systemIntegrationRoutes, systemIntegrationController } from '@/services/system-integration.routes';
 import { errorHandler, notFoundHandler } from '@/utils/error-handler';
 import { requestLogger } from '@/utils/request-logger';
 import { logger } from '@/utils/logger';
@@ -58,6 +61,11 @@ export class App {
     // Global request logging
     this.app.use(requestLogger);
 
+    // API Gateway middleware (routing, rate limiting)
+    const gatewayService = apiGatewayController.getGatewayService();
+    this.app.use(gatewayService.routingMiddleware);
+    this.app.use(gatewayService.rateLimitMiddleware);
+
     // Health check endpoint for the entire application
     this.app.get('/health', (req, res) => {
       res.json({
@@ -72,6 +80,22 @@ export class App {
       });
     });
 
+    // System status endpoint (comprehensive)
+    this.app.get('/status', async (req, res) => {
+      try {
+        const systemStatus = await systemIntegrationController.getSystemIntegration().getSystemStatus();
+        res.json({
+          success: true,
+          data: systemStatus
+        });
+      } catch (error) {
+        res.status(500).json({
+          success: false,
+          error: 'Failed to retrieve system status'
+        });
+      }
+    });
+
     // Serve UI at root
     this.app.get('/', (req, res) => {
       res.sendFile(path.join(__dirname, '../public/index.html'));
@@ -81,6 +105,19 @@ export class App {
   private setupRoutes(): void {
     // API versioning
     const API_PREFIX = '/api/v1';
+
+    // Authentication routes (public)
+    this.app.use(`${API_PREFIX}/auth`, authenticationRoutes);
+
+    // API Gateway management routes
+    this.app.use(`${API_PREFIX}/gateway`, apiGatewayRoutes);
+
+    // System integration routes
+    this.app.use(`${API_PREFIX}/system`, systemIntegrationRoutes);
+
+    // Apply authentication middleware to all protected routes
+    const gatewayService = apiGatewayController.getGatewayService();
+    this.app.use(gatewayService.authenticationMiddleware);
 
     // Content ingestion routes
     this.app.use(`${API_PREFIX}/content`, contentIngestionRoutes);

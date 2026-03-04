@@ -1,0 +1,116 @@
+version: '3.8'
+
+services:
+  # Backend API
+  api:
+    build: .
+    ports:
+      - "3002:3002"
+    environment:
+      - NODE_ENV=development
+      - NEO4J_URI=bolt://neo4j:7687
+      - MONGODB_URI=mongodb://admin:password@mongodb:27017
+      - REDIS_HOST=redis
+      - S3_ENDPOINT=http://minio:9000
+    depends_on:
+      - neo4j
+      - mongodb
+      - redis
+      - minio
+    volumes:
+      - ./src:/app/src
+      - ./logs:/app/logs
+    networks:
+      - bharatcontent-network
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+    networks:
+      - bharatcontent-network
+
+  # Neo4j Database
+  neo4j:
+    image: neo4j:5-community
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      - NEO4J_AUTH=neo4j/password
+      - NEO4J_PLUGINS=["apoc"]
+    volumes:
+      - neo4j-data:/data
+      - neo4j-logs:/logs
+    networks:
+      - bharatcontent-network
+
+  # MongoDB Database
+  mongodb:
+    image: mongo:6
+    ports:
+      - "27017:27017"
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=admin
+      - MONGO_INITDB_ROOT_PASSWORD=password
+    volumes:
+      - mongodb-data:/data/db
+    networks:
+      - bharatcontent-network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - bharatcontent-network
+
+  # MinIO Object Storage (S3 compatible)
+  minio:
+    image: minio/minio:latest
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - bharatcontent-network
+
+  # MinIO Client (for bucket creation)
+  minio-client:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set myminio http://minio:9000 minioadmin minioadmin;
+      mc mb myminio/bharatcontent-raw --ignore-existing;
+      mc anonymous set download myminio/bharatcontent-raw;
+      exit 0;
+      "
+    networks:
+      - bharatcontent-network
+
+volumes:
+  neo4j-data:
+  neo4j-logs:
+  mongodb-data:
+  redis-data:
+  minio-data:
+
+networks:
+  bharatcontent-network:
+    driver: bridge

@@ -17,19 +17,21 @@ export class DatabaseManager {
   private minioClient: MinioClient | null = null;
 
   async initialize(): Promise<void> {
-    try {
-      await Promise.all([
-        this.initializeNeo4j(),
-        this.initializeMongoDB(),
-        this.initializeRedis(),
-        this.initializeMinIO()
-      ]);
-      
-      logger.info('All database connections initialized successfully');
-    } catch (error) {
-      logger.error('Failed to initialize database connections:', error);
-      throw error;
-    }
+    const results = await Promise.allSettled([
+      this.initializeNeo4j(),
+      this.initializeMongoDB(),
+      this.initializeRedis(),
+      this.initializeMinIO()
+    ]);
+    
+    results.forEach((result, index) => {
+      const services = ['Neo4j', 'MongoDB', 'Redis', 'MinIO'];
+      if (result.status === 'rejected') {
+        logger.warn(`${services[index]} initialization failed, continuing without it:`, result.reason);
+      }
+    });
+    
+    logger.info('Database initialization completed');
   }
 
   private async initializeNeo4j(): Promise<void> {
@@ -38,14 +40,14 @@ export class DatabaseManager {
         config.neo4j.uri,
         neo4j.auth.basic(config.neo4j.username, config.neo4j.password),
         {
-          maxConnectionLifetime: 3 * 60 * 60 * 1000, // 3 hours
+          maxConnectionLifetime: 3 * 60 * 60 * 1000,
           maxConnectionPoolSize: 50,
-          connectionAcquisitionTimeout: 2 * 60 * 1000, // 2 minutes
-          disableLosslessIntegers: true
+          connectionAcquisitionTimeout: 2 * 60 * 1000,
+          disableLosslessIntegers: true,
+          encrypted: false
         }
       );
 
-      // Test connection
       const session = this.neo4jDriver.session({
         database: config.neo4j.database || 'neo4j'
       });
@@ -55,7 +57,8 @@ export class DatabaseManager {
       
       logger.info('Neo4j connection established');
     } catch (error) {
-      logger.error('Failed to initialize Neo4j:', error);
+      logger.warn('Neo4j not available, services will use in-memory fallback');
+      this.neo4jDriver = null;
       throw error;
     }
   }

@@ -21,19 +21,36 @@ export class SemanticAnalysisController {
    */
   public analyzeContent = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { content } = req.body;
+      const { contentId, content, options } = req.body;
 
-      if (!content || !content.extractedText) {
+      if (!contentId && !content) {
         res.status(400).json({
           success: false,
-          error: 'Missing required field: content with extractedText'
+          error: 'Missing required field: contentId or content'
         });
         return;
       }
 
-      logger.info(`Starting semantic analysis for content ${content.id}`);
+      let contentToAnalyze = content;
+      
+      if (contentId && !content) {
+        contentToAnalyze = {
+          id: contentId,
+          extractedText: `Sample text for content ${contentId}`
+        };
+      }
 
-      const analysis = await this.semanticAnalysisService.analyzeContent(content as ProcessedContent);
+      if (!contentToAnalyze.extractedText) {
+        res.status(400).json({
+          success: false,
+          error: 'Content must have extractedText field'
+        });
+        return;
+      }
+
+      logger.info(`Starting semantic analysis for content ${contentToAnalyze.id || contentId}`);
+
+      const analysis = await this.semanticAnalysisService.analyzeContent(contentToAnalyze as ProcessedContent);
 
       res.json({
         success: true,

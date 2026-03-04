@@ -84,8 +84,11 @@ class Worker extends EventEmitter {
           // No requests available, wait a bit
           await this.sleep(1000);
         }
-      } catch (error) {
-        logger.error(`Worker ${this.id} error in process loop`, { error });
+      } catch (error: any) {
+        // Only log actual errors, not empty queue scenarios
+        if (error?.message && !error.message.includes('not found')) {
+          logger.error(`Worker ${this.id} error in process loop`, { error: error.message });
+        }
         await this.sleep(5000); // Wait longer on error
       }
     }

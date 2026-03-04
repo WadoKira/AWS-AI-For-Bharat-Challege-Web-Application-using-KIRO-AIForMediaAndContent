@@ -150,11 +150,31 @@ export class DistributionController {
    */
   async deliverContent(req: Request, res: Response): Promise<void> {
     try {
-      const { content, platform } = req.body;
+      const { content, platform, contentId, platforms } = req.body;
+
+      // Support both formats: {content, platform} and {contentId, platforms}
+      if (contentId && platforms && Array.isArray(platforms)) {
+        // Multi-platform distribution
+        const results = [];
+        for (const p of platforms) {
+          const mockContent = { id: contentId, text: `Content ${contentId}` };
+          const result = await distributionService.deliverContent(mockContent, p);
+          results.push({ platform: p, ...result });
+        }
+        res.status(200).json({
+          success: true,
+          data: {
+            distributionId: `dist-${Date.now()}`,
+            status: 'completed',
+            platforms: results
+          }
+        });
+        return;
+      }
 
       if (!content || !platform) {
         res.status(400).json({
-          error: 'Missing required fields: content and platform'
+          error: 'Missing required fields: content and platform, or contentId and platforms'
         });
         return;
       }

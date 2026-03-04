@@ -8,6 +8,9 @@ import distributionController from './distribution.controller';
 
 const router = Router();
 
+// Main distribution endpoint (alias for deliver)
+router.post('/distribute', (req, res) => distributionController.deliverContent(req, res));
+
 // Export endpoints
 router.post('/export', (req, res) => distributionController.exportContent(req, res));
 router.get('/exports/:exportId/status', (req, res) => distributionController.getExportStatus(req, res));
