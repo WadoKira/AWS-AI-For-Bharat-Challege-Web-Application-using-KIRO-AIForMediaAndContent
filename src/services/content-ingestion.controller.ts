@@ -383,6 +383,103 @@ export class ContentIngestionController {
     }
   };
 
+  /**
+   * List all content
+   * GET /api/v1/content
+   */
+  listContent = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const requestId = crypto.randomUUID();
+    const startTime = Date.now();
+
+    try {
+      const { databaseManager } = await import('@/config/database');
+      const mongoDB = databaseManager.getMongoDB();
+      
+      const contents = await mongoDB.collection('content_metadata')
+        .find({})
+        .sort({ 'raw_content.uploaded_at': -1 })
+        .limit(100)
+        .toArray();
+
+      const response: ApiResponse = {
+        success: true,
+        data: contents.map(c => ({
+          contentId: c._id,
+          title: c.title,
+          description: c.description,
+          uploadedAt: c.raw_content?.uploaded_at,
+          status: c.processing_status,
+          format: c.raw_content?.file_format
+        })),
+        metadata: {
+          timestamp: new Date(),
+          request_id: requestId,
+          processing_time_ms: Date.now() - startTime
+        }
+      };
+
+      res.status(200).json(response);
+    } catch (error) {
+      logError('List content failed', error as Error, { requestId });
+      next(error);
+    }
+  };
+
+  /**
+   * Get single content by ID
+   * GET /api/v1/content/:contentId
+   */
+  getContent = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const requestId = crypto.randomUUID();
+    const startTime = Date.now();
+
+    try {
+      const { contentId } = req.params;
+      const { databaseManager } = await import('@/config/database');
+      const { awsS3Service } = await import('./aws-s3.service');
+      const mongoDB = databaseManager.getMongoDB();
+      
+      const content = await mongoDB.collection('content_metadata').findOne({ _id: contentId as any });
+
+      if (!content) {
+        res.status(404).json({
+          success: false,
+          error: { code: 'CONTENT_NOT_FOUND', message: 'Content not found' },
+          metadata: { timestamp: new Date(), request_id: requestId, processing_time_ms: Date.now() - startTime }
+        });
+        return;
+      }
+
+      // Generate presigned URL for download
+      let downloadUrl = content.raw_content?.s3_url;
+      if (content.raw_content?.storage_path) {
+        try {
+          downloadUrl = await awsS3Service.getPresignedUrl(content.raw_content.storage_path, 3600);
+        } catch (error) {
+          logger.warn('Failed to generate presigned URL', { error });
+        }
+      }
+
+      const response: ApiResponse = {
+        success: true,
+        data: {
+          ...content,
+          download_url: downloadUrl
+        },
+        metadata: {
+          timestamp: new Date(),
+          request_id: requestId,
+          processing_time_ms: Date.now() - startTime
+        }
+      };
+
+      res.status(200).json(response);
+    } catch (error) {
+      logError('Get content failed', error as Error, { requestId });
+      next(error);
+    }
+  };
+
   // Multer middleware getters
   getSingleUploadMiddleware() {
     return this.upload.single('file');

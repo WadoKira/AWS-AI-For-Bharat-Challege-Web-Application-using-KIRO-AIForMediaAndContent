@@ -46,16 +46,26 @@ export enum ProcessingStatus {
 }
 
 export enum LanguageCode {
-  EN = 'en',
-  ES = 'es',
-  FR = 'fr',
-  DE = 'de',
-  HI = 'hi',
-  ZH = 'zh',
-  AR = 'ar',
-  PT = 'pt',
-  RU = 'ru',
-  JA = 'ja'
+  EN = 'en',  // English
+  HI = 'hi',  // Hindi
+  TA = 'ta',  // Tamil
+  TE = 'te',  // Telugu
+  BN = 'bn',  // Bengali
+  MR = 'mr',  // Marathi
+  GU = 'gu',  // Gujarati
+  KN = 'kn',  // Kannada
+  ML = 'ml',  // Malayalam
+  PA = 'pa',  // Punjabi
+  OR = 'or',  // Oriya
+  AS = 'as',  // Assamese
+  ES = 'es',  // Spanish
+  FR = 'fr',  // French
+  DE = 'de',  // German
+  ZH = 'zh',  // Chinese
+  AR = 'ar',  // Arabic
+  PT = 'pt',  // Portuguese
+  RU = 'ru',  // Russian
+  JA = 'ja'   // Japanese
 }
 
 // Raw content structures

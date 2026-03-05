@@ -36,6 +36,7 @@ export class DatabaseManager {
 
   private async initializeNeo4j(): Promise<void> {
     try {
+      const isSecure = config.neo4j.uri.startsWith('neo4j+s://');
       this.neo4jDriver = neo4j.driver(
         config.neo4j.uri,
         neo4j.auth.basic(config.neo4j.username, config.neo4j.password),
@@ -44,7 +45,7 @@ export class DatabaseManager {
           maxConnectionPoolSize: 50,
           connectionAcquisitionTimeout: 2 * 60 * 1000,
           disableLosslessIntegers: true,
-          encrypted: false
+          encrypted: isSecure ? 'ENCRYPTION_ON' : 'ENCRYPTION_OFF'
         }
       );
 
@@ -86,10 +87,13 @@ export class DatabaseManager {
 
   private async initializeRedis(): Promise<void> {
     try {
+      const tlsEnabled = process.env.REDIS_TLS_ENABLED === 'true';
       this.redisClient = createClient({
         socket: {
           host: config.redis.host,
-          port: config.redis.port
+          port: config.redis.port,
+          tls: tlsEnabled,
+          rejectUnauthorized: false
         },
         password: config.redis.password,
         database: config.redis.database

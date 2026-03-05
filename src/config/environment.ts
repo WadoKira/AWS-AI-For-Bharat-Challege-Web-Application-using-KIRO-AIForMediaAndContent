@@ -104,7 +104,7 @@ function validateConfig(): Config {
 
   return {
     nodeEnv: process.env.NODE_ENV || 'development',
-    port: parseInt(process.env.PORT || '3000', 10),
+    port: parseInt(process.env.PORT || '3002', 10),
     logLevel: process.env.LOG_LEVEL || 'info',
     
     jwtSecret: process.env.JWT_SECRET!,
@@ -167,3 +167,10 @@ function validateConfig(): Config {
 }
 
 export const config = validateConfig();
+
+// Log configuration for debugging
+console.log('Configuration loaded:', {
+  port: config.port,
+  nodeEnv: config.nodeEnv,
+  corsOrigins: process.env.ALLOWED_ORIGINS
+});

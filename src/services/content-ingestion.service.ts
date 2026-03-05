@@ -144,21 +144,14 @@ export class ContentIngestionService implements IContentIngestionService {
         checksum
       };
 
-      // Store in object storage (MinIO)
-      const minioClient = databaseManager.getMinioClient();
+      // Store in AWS S3 (not MinIO)
+      const { awsS3Service } = await import('./aws-s3.service');
       const objectKey = `raw-content/${contentId}/${filename}`;
       
-      await minioClient.putObject(
-        'bharatcontent-raw',
+      const s3Url = await awsS3Service.uploadFile(
         objectKey,
         file,
-        file.length,
-        {
-          'Content-Type': rawContent.contentType,
-          'X-Content-ID': contentId,
-          'X-Original-Filename': filename,
-          'X-Checksum': checksum
-        }
+        rawContent.contentType
       );
 
       // Store metadata in MongoDB
@@ -204,7 +197,8 @@ export class ContentIngestionService implements IContentIngestionService {
           size: rawContent.size,
           uploaded_at: rawContent.uploadedAt,
           checksum: rawContent.checksum,
-          storage_path: objectKey
+          storage_path: objectKey,
+          s3_url: s3Url
         },
         processed_content: {
           extracted_text: processedContent.extractedText,

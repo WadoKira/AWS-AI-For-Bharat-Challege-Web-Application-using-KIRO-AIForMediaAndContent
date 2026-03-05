@@ -52,6 +52,18 @@ export class ContentIngestionRoutes {
     // Get processed content with extracted metadata
     this.router.get('/:contentId/processed', this.controller.getProcessedContent);
 
+    // Analyze content with AWS Bedrock
+    this.router.post('/:contentId/analyze', async (req, res, next) => {
+      const { analyzeContent } = await import('./content-analysis.controller');
+      return analyzeContent(req, res, next);
+    });
+
+    // List all content
+    this.router.get('/', this.controller.listContent);
+
+    // Get single content by ID
+    this.router.get('/:contentId', this.controller.getContent);
+
     // Apply error handling middleware
     this.router.use(errorHandler);
   }

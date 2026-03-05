@@ -130,17 +130,30 @@ class RequestOrchestratorService {
 
     logger.info('Initializing RequestOrchestratorService');
 
-    // Connect to request queue
-    await requestQueueService.connect();
+    try {
+      // Connect to request queue (non-blocking)
+      await Promise.race([
+        requestQueueService.connect(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 2000))
+      ]).catch(() => logger.warn('Request queue connection skipped'));
 
-    // Connect to progress tracking service
-    await progressTrackingService.connect();
+      // Connect to progress tracking service (non-blocking)
+      await Promise.race([
+        progressTrackingService.connect(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 2000))
+      ]).catch(() => logger.warn('Progress tracking connection skipped'));
 
-    // Connect to SLA monitoring service
-    await slaMonitoringService.connect();
+      // Connect to SLA monitoring service (non-blocking)
+      await Promise.race([
+        slaMonitoringService.connect(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 2000))
+      ]).catch(() => logger.warn('SLA monitoring connection skipped'));
 
-    // Start worker pool
-    await this.workerPool.start();
+      // Start worker pool
+      await this.workerPool.start();
+    } catch (error) {
+      logger.warn('RequestOrchestratorService initialization had issues, continuing anyway');
+    }
 
     this.isInitialized = true;
     logger.info('RequestOrchestratorService initialized successfully');

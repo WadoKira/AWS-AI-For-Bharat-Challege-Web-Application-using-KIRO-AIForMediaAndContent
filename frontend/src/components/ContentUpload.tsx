@@ -17,17 +17,23 @@ const ContentUpload: React.FC = () => {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('metadata', JSON.stringify({
-        filename: file.name,
-        contentType: file.type,
-        size: file.size
-      }));
+      // Add metadata fields that the backend expects
+      formData.append('title', file.name.split('.')[0]); // Use filename without extension as title
+      formData.append('description', `Uploaded file: ${file.name}`);
+      formData.append('category', 'general');
+      formData.append('language', 'auto-detect');
+      formData.append('author', 'User');
 
       const response = await contentAPI.upload(formData);
       setUploadedContent(response.data.data);
       alert('Content uploaded successfully!');
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Upload failed');
+      console.error('Upload error:', err);
+      const errorMessage = err.response?.data?.error?.message || 
+                          err.response?.data?.error || 
+                          err.message || 
+                          'Upload failed';
+      setError(errorMessage);
     } finally {
       setUploading(false);
     }
@@ -36,9 +42,12 @@ const ContentUpload: React.FC = () => {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     accept: {
-      'text/*': ['.txt', '.md', '.doc', '.docx'],
-      'audio/*': ['.mp3', '.wav', '.m4a'],
-      'video/*': ['.mp4', '.avi', '.mov']
+      'text/plain': ['.txt'],
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+      'audio/mpeg': ['.mp3'],
+      'audio/wav': ['.wav'],
+      'video/mp4': ['.mp4'],
+      'video/quicktime': ['.mov']
     },
     maxSize: 100 * 1024 * 1024, // 100MB
     multiple: false
@@ -71,7 +80,7 @@ const ContentUpload: React.FC = () => {
                   : 'Drag & drop a file here, or click to select'}
               </h3>
               <p className="upload-hint">
-                Supported formats: Text (.txt, .md, .doc), Audio (.mp3, .wav), Video (.mp4, .avi)
+                Supported formats: Text (.txt), Word (.docx), Audio (.mp3, .wav), Video (.mp4, .mov)
               </p>
               <p className="upload-hint">Maximum file size: 100MB</p>
             </>

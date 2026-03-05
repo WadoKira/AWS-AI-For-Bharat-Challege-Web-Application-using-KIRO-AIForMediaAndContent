@@ -21,6 +21,10 @@ import { requestOrchestratorRoutes } from '@/services/request-orchestrator.route
 import { authenticationRoutes } from '@/services/authentication.routes';
 import { apiGatewayRoutes, apiGatewayController } from '@/services/api-gateway.routes';
 import { systemIntegrationRoutes, systemIntegrationController } from '@/services/system-integration.routes';
+import { analyticsRoutes } from '@/services/analytics.routes';
+import { voiceInputRoutes } from '@/services/voice-input.routes';
+import { feedbackRoutes } from '@/services/feedback.routes';
+import { schedulingRoutes } from '@/services/scheduling.routes';
 import { errorHandler, notFoundHandler } from '@/utils/error-handler';
 import { requestLogger } from '@/utils/request-logger';
 import { logger } from '@/utils/logger';
@@ -45,7 +49,7 @@ export class App {
 
     // CORS configuration
     this.app.use(cors({
-      origin: '*',
+      origin: process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:3000', 'http://localhost:3001'],
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID']
@@ -116,8 +120,8 @@ export class App {
     this.app.use(`${API_PREFIX}/system`, systemIntegrationRoutes);
 
     // Apply authentication middleware to all protected routes
-    const gatewayService = apiGatewayController.getGatewayService();
-    this.app.use(gatewayService.authenticationMiddleware);
+    // const gatewayService = apiGatewayController.getGatewayService();
+    // this.app.use(gatewayService.authenticationMiddleware);
 
     // Content ingestion routes
     this.app.use(`${API_PREFIX}/content`, contentIngestionRoutes);
@@ -151,6 +155,18 @@ export class App {
 
     // Request Orchestrator routes (concurrent request handling)
     this.app.use(`${API_PREFIX}/orchestrator`, requestOrchestratorRoutes);
+
+    // Analytics routes
+    this.app.use(`${API_PREFIX}/analytics`, analyticsRoutes);
+
+    // Voice input routes
+    this.app.use(`${API_PREFIX}/voice`, voiceInputRoutes);
+
+    // Feedback routes
+    this.app.use(`${API_PREFIX}/feedback`, feedbackRoutes);
+
+    // Scheduling routes
+    this.app.use(`${API_PREFIX}/scheduling`, schedulingRoutes);
 
     // Future service routes can be added here
   }

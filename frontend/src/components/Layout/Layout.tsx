@@ -20,6 +20,7 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onLogout }) => {
     { path: '/dashboard', label: t('dashboard'), icon: '📊' },
     { path: '/upload', label: t('upload'), icon: '📤' },
     { path: '/library', label: t('library'), icon: '📚' },
+    { path: '/workspace', label: 'Content Studio', icon: '🎨' },
     { path: '/analytics', label: t('analytics'), icon: '📈' },
     { path: '/settings', label: t('settings'), icon: '⚙️' }
   ];
@@ -36,7 +37,9 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onLogout }) => {
               key={item.path}
               to={item.path}
               style={{
-                display: 'block',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
                 padding: '12px 16px',
                 marginBottom: '8px',
                 borderRadius: '4px',
@@ -45,7 +48,8 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onLogout }) => {
                 background: location.pathname === item.path ? 'rgba(26, 115, 232, 0.1)' : 'transparent'
               }}
             >
-              {item.label}
+              <span>{item.icon}</span>
+              <span>{item.label}</span>
             </Link>
           ))}
         </nav>

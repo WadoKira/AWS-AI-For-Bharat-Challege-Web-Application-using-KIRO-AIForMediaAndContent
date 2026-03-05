@@ -133,6 +133,15 @@ export class APIGatewayService {
     try {
       // Extract token from Authorization header
       const authHeader = req.headers.authorization;
+      
+      // In development mode, allow requests without auth for testing
+      if (process.env.NODE_ENV === 'development' && (!authHeader || authHeader === 'Bearer null' || authHeader === 'Bearer undefined')) {
+        logger.warn('Development mode: Allowing unauthenticated request', { path: req.path });
+        (req as any).userId = 'dev-user';
+        next();
+        return;
+      }
+      
       if (!authHeader || !authHeader.startsWith('Bearer ')) {
         this.metrics.unauthorizedRequests++;
         res.status(401).json({

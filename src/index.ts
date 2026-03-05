@@ -13,8 +13,8 @@ async function bootstrap(): Promise<void> {
   try {
     logger.info('Starting BharatContent AI platform...');
     
-    // Initialize database connections
-    await databaseManager.initialize();
+    // Initialize database connections (non-blocking)
+    databaseManager.initialize().catch(err => logger.warn('Database initialization had issues:', err));
     
     // Initialize request orchestrator (concurrent request handling)
     await requestOrchestratorService.initialize();

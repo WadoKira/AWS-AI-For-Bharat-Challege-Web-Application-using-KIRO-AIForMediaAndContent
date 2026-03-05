@@ -62,10 +62,9 @@ export class AuthenticationService {
 
   constructor(encryptionService?: EncryptionService) {
     this.encryptionService = encryptionService || new EncryptionService();
-    this.initializeMongoDB();
   }
 
-  private async initializeMongoDB() {
+  async initialize() {
     try {
       const { databaseManager } = await import('@/config/database');
       const db = databaseManager.getMongoDB();
@@ -81,6 +80,7 @@ export class AuthenticationService {
   static getInstance(encryptionService?: EncryptionService): AuthenticationService {
     if (!AuthenticationService.instance) {
       AuthenticationService.instance = new AuthenticationService(encryptionService);
+      AuthenticationService.instance.initialize().catch(() => {});
     }
     return AuthenticationService.instance;
   }
