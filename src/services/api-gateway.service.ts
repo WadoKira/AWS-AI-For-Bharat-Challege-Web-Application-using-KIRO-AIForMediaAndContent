@@ -53,7 +53,7 @@ export class APIGatewayService {
   };
 
   constructor(authService?: AuthenticationService) {
-    this.authService = authService || AuthenticationService.getInstance();
+    this.authService = authService!;
     this.rateLimitStore = new Map();
     this.routes = new Map();
     this.metrics = {
@@ -68,6 +68,13 @@ export class APIGatewayService {
     };
 
     this.initializeRoutes();
+    
+    // Initialize auth service if not provided
+    if (!this.authService) {
+      AuthenticationService.getInstance().then(service => {
+        this.authService = service;
+      }).catch(() => {});
+    }
   }
 
   /**

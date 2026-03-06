@@ -18,6 +18,23 @@ build/
 .env.fixed
 .env.backup
 
+# AWS credentials and config
+.aws/
+aws-credentials.json
+cdk.context.json
+cdk.out/
+
+# Deployment scripts with credentials
+iam-policy.json
+*.pem
+*.key
+*.crt
+
+# Database dumps and backups
+*.sql
+*.dump
+*.backup
+
 # Logs
 logs/
 *.log

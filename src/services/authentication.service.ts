@@ -48,14 +48,10 @@ export class AuthenticationService {
   private readonly maxFailedAttempts = 5;
   private readonly totpWindow = 1; // Allow 1 step before/after current time
 
-  // Use MongoDB for persistent storage
   private usersCollection: any = null;
   private sessionsCollection: any = null;
-  
-  // Fallback in-memory storage
-  private users: Map<string, User> = new Map();
-  private sessions: Map<string, { userId: string; expiresAt: Date }> = new Map();
-  private mfaPendingSessions: Map<string, { userId: string; expiresAt: Date }> = new Map();
+  private mfaPendingCollection: any = null;
+  private isInitialized: boolean = false;
 
   // Singleton instance
   private static instance: AuthenticationService;
@@ -65,22 +61,38 @@ export class AuthenticationService {
   }
 
   async initialize() {
-    try {
-      const { databaseManager } = await import('@/config/database');
-      const db = databaseManager.getMongoDB();
-      this.usersCollection = db.collection('users');
-      this.sessionsCollection = db.collection('sessions');
-      await this.usersCollection.createIndex({ username: 1 }, { unique: true });
-      await this.usersCollection.createIndex({ email: 1 }, { unique: true });
-    } catch (error) {
-      // Fallback to in-memory if MongoDB not available
+    if (this.isInitialized) return;
+    
+    let retries = 0;
+    const maxRetries = 10;
+    
+    while (retries < maxRetries) {
+      try {
+        const { databaseManager } = await import('@/config/database');
+        const db = databaseManager.getMongoDB();
+        this.usersCollection = db.collection('users');
+        this.sessionsCollection = db.collection('sessions');
+        this.mfaPendingCollection = db.collection('mfa_pending');
+        await this.usersCollection.createIndex({ username: 1 }, { unique: true });
+        await this.usersCollection.createIndex({ email: 1 }, { unique: true });
+        await this.sessionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+        await this.mfaPendingCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+        this.isInitialized = true;
+        return;
+      } catch (error) {
+        retries++;
+        if (retries >= maxRetries) {
+          throw new Error('MongoDB Atlas connection required for authentication');
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
     }
   }
 
-  static getInstance(encryptionService?: EncryptionService): AuthenticationService {
+  static async getInstance(encryptionService?: EncryptionService): Promise<AuthenticationService> {
     if (!AuthenticationService.instance) {
       AuthenticationService.instance = new AuthenticationService(encryptionService);
-      AuthenticationService.instance.initialize().catch(() => {});
+      await AuthenticationService.instance.initialize();
     }
     return AuthenticationService.instance;
   }
@@ -89,6 +101,7 @@ export class AuthenticationService {
    * Register a new user
    */
   async registerUser(username: string, email: string, password: string): Promise<User> {
+    await this.initialize();
     if (!username || username.length < 3) {
       throw new Error('Username must be at least 3 characters');
     }
@@ -110,23 +123,13 @@ export class AuthenticationService {
       accountLocked: false
     };
 
-    if (this.usersCollection) {
-      try {
-        await this.usersCollection.insertOne(user);
-      } catch (error: any) {
-        if (error.code === 11000) {
-          throw new Error('User already exists');
-        }
-        throw error;
-      }
-    } else {
-      const existingUser = Array.from(this.users.values()).find(
-        u => u.username === username || u.email === email
-      );
-      if (existingUser) {
+    try {
+      await this.usersCollection.insertOne(user);
+    } catch (error: any) {
+      if (error.code === 11000) {
         throw new Error('User already exists');
       }
-      this.users.set(user.userId, user);
+      throw error;
     }
 
     return user;
@@ -136,13 +139,8 @@ export class AuthenticationService {
    * Authenticate user with username/password
    */
   async authenticate(username: string, password: string): Promise<AuthenticationResult> {
-    let user: User | null = null;
-
-    if (this.usersCollection) {
-      user = await this.usersCollection.findOne({ username });
-    } else {
-      user = Array.from(this.users.values()).find(u => u.username === username) || null;
-    }
+    await this.initialize();
+    const user = await this.usersCollection.findOne({ username });
 
     if (!user) {
       return { success: false, error: 'Invalid credentials' };
@@ -153,42 +151,41 @@ export class AuthenticationService {
 
     const passwordValid = this.verifyPassword(password, user.passwordHash);
     if (!passwordValid) {
-      user.failedLoginAttempts++;
-      if (user.failedLoginAttempts >= this.maxFailedAttempts) {
-        user.accountLocked = true;
-        user.lockReason = 'Too many failed login attempts';
+      const newFailedAttempts = user.failedLoginAttempts + 1;
+      const updateData: any = { failedLoginAttempts: newFailedAttempts };
+      
+      if (newFailedAttempts >= this.maxFailedAttempts) {
+        updateData.accountLocked = true;
+        updateData.lockReason = 'Too many failed login attempts';
       }
-      if (this.usersCollection) {
-        await this.usersCollection.updateOne({ userId: user.userId }, { $set: user });
-      } else {
-        this.users.set(user.userId, user);
-      }
+      
+      await this.usersCollection.updateOne(
+        { userId: user.userId },
+        { $set: updateData }
+      );
       return { success: false, error: 'Invalid credentials' };
     }
 
-    user.failedLoginAttempts = 0;
-    if (this.usersCollection) {
-      await this.usersCollection.updateOne({ userId: user.userId }, { $set: user });
-    } else {
-      this.users.set(user.userId, user);
-    }
+    await this.usersCollection.updateOne(
+      { userId: user.userId },
+      { $set: { failedLoginAttempts: 0 } }
+    );
 
     if (user.mfaEnabled) {
       const pendingToken = this.encryptionService.generateToken();
-      this.mfaPendingSessions.set(pendingToken, {
+      await this.mfaPendingCollection.insertOne({
+        pendingToken,
         userId: user.userId,
         expiresAt: new Date(Date.now() + 5 * 60 * 1000)
       });
       return { success: true, userId: user.userId, requiresMFA: true, sessionToken: pendingToken };
     }
 
-    const sessionToken = this.createSession(user.userId);
-    user.lastLogin = new Date();
-    if (this.usersCollection) {
-      await this.usersCollection.updateOne({ userId: user.userId }, { $set: { lastLogin: user.lastLogin } });
-    } else {
-      this.users.set(user.userId, user);
-    }
+    const sessionToken = await this.createSession(user.userId);
+    await this.usersCollection.updateOne(
+      { userId: user.userId },
+      { $set: { lastLogin: new Date() } }
+    );
 
     return { success: true, userId: user.userId, sessionToken, requiresMFA: false };
   }
@@ -197,186 +194,134 @@ export class AuthenticationService {
    * Setup MFA for a user
    */
   async setupMFA(userId: string): Promise<MFASetupResult> {
-    const user = this.users.get(userId);
+    await this.initialize();
+    const user = await this.getUserById(userId);
 
     if (!user) {
       throw new Error('User not found');
     }
 
-    // Generate secret
     const secret = this.generateTOTPSecret();
-
-    // Generate backup codes
     const backupCodes = this.generateBackupCodes();
-
-    // Store encrypted secret
-    user.mfaSecret = this.encryptionService.encryptForStorage(
+    const mfaSecret = this.encryptionService.encryptForStorage(
       JSON.stringify({ secret, backupCodes })
     );
-    user.mfaEnabled = true;
 
-    this.users.set(userId, user);
+    await this.usersCollection.updateOne(
+      { userId },
+      { $set: { mfaSecret, mfaEnabled: true } }
+    );
 
-    // Generate QR code URL (for authenticator apps)
     const qrCodeUrl = this.generateQRCodeUrl(user.username, secret);
 
-    return {
-      secret,
-      qrCodeUrl,
-      backupCodes
-    };
+    return { secret, qrCodeUrl, backupCodes };
   }
 
   /**
    * Verify MFA code
    */
   async verifyMFA(pendingToken: string, code: string): Promise<MFAVerificationResult> {
-    // Check pending session
-    const pendingSession = this.mfaPendingSessions.get(pendingToken);
+    await this.initialize();
+    const pendingSession = await this.mfaPendingCollection.findOne({ pendingToken });
 
-    if (!pendingSession) {
-      return {
-        success: false,
-        error: 'Invalid or expired MFA session'
-      };
+    if (!pendingSession || pendingSession.expiresAt < new Date()) {
+      await this.mfaPendingCollection.deleteOne({ pendingToken });
+      return { success: false, error: 'Invalid or expired MFA session' };
     }
 
-    // Check expiry
-    if (pendingSession.expiresAt < new Date()) {
-      this.mfaPendingSessions.delete(pendingToken);
-      return {
-        success: false,
-        error: 'MFA session expired'
-      };
-    }
-
-    // Get user
-    const user = this.users.get(pendingSession.userId);
-
+    const user = await this.getUserById(pendingSession.userId);
     if (!user || !user.mfaSecret) {
-      return {
-        success: false,
-        error: 'MFA not configured'
-      };
+      return { success: false, error: 'MFA not configured' };
     }
 
-    // Decrypt MFA secret
     const decrypted = this.encryptionService.decryptFromStorage(user.mfaSecret);
     const { secret, backupCodes } = JSON.parse(decrypted.toString('utf8'));
-
-    // Verify TOTP code or backup code
     const isValid = this.verifyTOTP(secret, code) || backupCodes.includes(code);
 
     if (!isValid) {
-      return {
-        success: false,
-        error: 'Invalid MFA code'
-      };
+      return { success: false, error: 'Invalid MFA code' };
     }
 
-    // Remove used backup code
     if (backupCodes.includes(code)) {
       const updatedBackupCodes = backupCodes.filter((c: string) => c !== code);
-      user.mfaSecret = this.encryptionService.encryptForStorage(
+      const mfaSecret = this.encryptionService.encryptForStorage(
         JSON.stringify({ secret, backupCodes: updatedBackupCodes })
       );
-      this.users.set(user.userId, user);
+      await this.usersCollection.updateOne(
+        { userId: user.userId },
+        { $set: { mfaSecret } }
+      );
     }
 
-    // Create session
-    const sessionToken = this.createSession(user.userId);
+    const sessionToken = await this.createSession(user.userId);
+    await this.usersCollection.updateOne(
+      { userId: user.userId },
+      { $set: { lastLogin: new Date() } }
+    );
+    await this.mfaPendingCollection.deleteOne({ pendingToken });
 
-    // Update last login
-    user.lastLogin = new Date();
-    this.users.set(user.userId, user);
-
-    // Remove pending session
-    this.mfaPendingSessions.delete(pendingToken);
-
-    return {
-      success: true,
-      sessionToken
-    };
+    return { success: true, sessionToken };
   }
 
   /**
    * Validate session token
    */
   async validateSession(sessionToken: string): Promise<{ valid: boolean; userId?: string }> {
-    const session = this.sessions.get(sessionToken);
+    await this.initialize();
+    const session = await this.sessionsCollection.findOne({ sessionToken });
 
-    if (!session) {
+    if (!session || session.expiresAt < new Date()) {
+      await this.sessionsCollection.deleteOne({ sessionToken });
       return { valid: false };
     }
 
-    // Check expiry
-    if (session.expiresAt < new Date()) {
-      this.sessions.delete(sessionToken);
-      return { valid: false };
-    }
-
-    return {
-      valid: true,
-      userId: session.userId
-    };
+    return { valid: true, userId: session.userId };
   }
 
   /**
    * Lock user account
    */
   async lockAccount(userId: string, reason: string): Promise<void> {
-    const user = this.users.get(userId);
+    await this.initialize();
+    const user = await this.getUserById(userId);
+    if (!user) throw new Error('User not found');
 
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    user.accountLocked = true;
-    user.lockReason = reason;
-    this.users.set(userId, user);
-
-    // Invalidate all sessions for this user
-    for (const [token, session] of this.sessions.entries()) {
-      if (session.userId === userId) {
-        this.sessions.delete(token);
-      }
-    }
+    await this.usersCollection.updateOne(
+      { userId },
+      { $set: { accountLocked: true, lockReason: reason } }
+    );
+    await this.sessionsCollection.deleteMany({ userId });
   }
 
   /**
    * Unlock user account
    */
   async unlockAccount(userId: string): Promise<void> {
-    const user = this.users.get(userId);
+    await this.initialize();
+    const user = await this.getUserById(userId);
+    if (!user) throw new Error('User not found');
 
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    user.accountLocked = false;
-    user.lockReason = undefined;
-    user.failedLoginAttempts = 0;
-    this.users.set(userId, user);
+    await this.usersCollection.updateOne(
+      { userId },
+      { $set: { accountLocked: false, lockReason: null, failedLoginAttempts: 0 } }
+    );
   }
 
   /**
    * Get user by ID
    */
   async getUserById(userId: string): Promise<User | undefined> {
-    if (this.usersCollection) {
-      return await this.usersCollection.findOne({ userId }) || undefined;
-    }
-    return this.users.get(userId);
+    await this.initialize();
+    return await this.usersCollection.findOne({ userId }) || undefined;
   }
 
-  private createSession(userId: string): string {
+  private async createSession(userId: string): Promise<string> {
     const sessionToken = this.encryptionService.generateToken();
-    const session = { userId, expiresAt: new Date(Date.now() + this.tokenExpiry) };
-    
-    if (this.sessionsCollection) {
-      this.sessionsCollection.insertOne({ sessionToken, ...session }).catch(() => {});
-    }
-    this.sessions.set(sessionToken, session);
+    await this.sessionsCollection.insertOne({
+      sessionToken,
+      userId,
+      expiresAt: new Date(Date.now() + this.tokenExpiry)
+    });
     return sessionToken;
   }
 

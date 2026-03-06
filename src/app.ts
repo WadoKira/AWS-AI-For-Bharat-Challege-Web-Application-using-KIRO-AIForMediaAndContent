@@ -104,6 +104,18 @@ export class App {
     this.app.get('/', (req, res) => {
       res.sendFile(path.join(__dirname, '../public/index.html'));
     });
+
+    // Serve frontend static files
+    this.app.use(express.static(path.join(__dirname, '../public')));
+    this.app.use('/assets', express.static(path.join(__dirname, '../public/assets')));
+    
+    // Catch all handler for SPA routing
+    this.app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        return next();
+      }
+      res.sendFile(path.join(__dirname, '../public/index.html'));
+    });
   }
 
   private setupRoutes(): void {
@@ -120,53 +132,53 @@ export class App {
     this.app.use(`${API_PREFIX}/system`, systemIntegrationRoutes);
 
     // Apply authentication middleware to all protected routes
-    // const gatewayService = apiGatewayController.getGatewayService();
-    // this.app.use(gatewayService.authenticationMiddleware);
+    const gatewayService = apiGatewayController.getGatewayService();
+    const authMiddleware = gatewayService.authenticationMiddleware;
 
-    // Content ingestion routes
-    this.app.use(`${API_PREFIX}/content`, contentIngestionRoutes);
+    // Content ingestion routes (protected)
+    this.app.use(`${API_PREFIX}/content`, authMiddleware, contentIngestionRoutes);
 
-    // Language detection routes
-    this.app.use(`${API_PREFIX}/language`, languageDetectionRoutes);
+    // Language detection routes (protected)
+    this.app.use(`${API_PREFIX}/language`, authMiddleware, languageDetectionRoutes);
 
-    // Semantic analysis routes
-    this.app.use(`${API_PREFIX}/semantic`, semanticAnalysisRoutes);
+    // Semantic analysis routes (protected)
+    this.app.use(`${API_PREFIX}/semantic`, authMiddleware, semanticAnalysisRoutes);
 
-    // Content Genome routes
-    this.app.use(`${API_PREFIX}/genome`, contentGenomeRoutes);
+    // Content Genome routes (protected)
+    this.app.use(`${API_PREFIX}/genome`, authMiddleware, contentGenomeRoutes);
 
-    // Personalization routes
-    this.app.use(`${API_PREFIX}/personalization`, personalizationRoutes);
+    // Personalization routes (protected)
+    this.app.use(`${API_PREFIX}/personalization`, authMiddleware, personalizationRoutes);
 
-    // Transformation routes
-    this.app.use(`${API_PREFIX}/transformation`, transformationRoutes);
+    // Transformation routes (protected)
+    this.app.use(`${API_PREFIX}/transformation`, authMiddleware, transformationRoutes);
 
-    // Accessibility routes
-    this.app.use(`${API_PREFIX}/accessibility`, accessibilityRoutes);
+    // Accessibility routes (protected)
+    this.app.use(`${API_PREFIX}/accessibility`, authMiddleware, accessibilityRoutes);
 
-    // Preview and validation routes
-    this.app.use(`${API_PREFIX}/preview`, previewRoutes);
+    // Preview and validation routes (protected)
+    this.app.use(`${API_PREFIX}/preview`, authMiddleware, previewRoutes);
 
-    // Validation routes
-    this.app.use(`${API_PREFIX}/validation`, validationRoutes);
+    // Validation routes (protected)
+    this.app.use(`${API_PREFIX}/validation`, authMiddleware, validationRoutes);
 
-    // Distribution routes
-    this.app.use(`${API_PREFIX}/distribution`, distributionRoutes);
+    // Distribution routes (protected)
+    this.app.use(`${API_PREFIX}/distribution`, authMiddleware, distributionRoutes);
 
-    // Request Orchestrator routes (concurrent request handling)
-    this.app.use(`${API_PREFIX}/orchestrator`, requestOrchestratorRoutes);
+    // Request Orchestrator routes (protected)
+    this.app.use(`${API_PREFIX}/orchestrator`, authMiddleware, requestOrchestratorRoutes);
 
-    // Analytics routes
-    this.app.use(`${API_PREFIX}/analytics`, analyticsRoutes);
+    // Analytics routes (protected)
+    this.app.use(`${API_PREFIX}/analytics`, authMiddleware, analyticsRoutes);
 
-    // Voice input routes
-    this.app.use(`${API_PREFIX}/voice`, voiceInputRoutes);
+    // Voice input routes (protected)
+    this.app.use(`${API_PREFIX}/voice`, authMiddleware, voiceInputRoutes);
 
-    // Feedback routes
-    this.app.use(`${API_PREFIX}/feedback`, feedbackRoutes);
+    // Feedback routes (protected)
+    this.app.use(`${API_PREFIX}/feedback`, authMiddleware, feedbackRoutes);
 
-    // Scheduling routes
-    this.app.use(`${API_PREFIX}/scheduling`, schedulingRoutes);
+    // Scheduling routes (protected)
+    this.app.use(`${API_PREFIX}/scheduling`, authMiddleware, schedulingRoutes);
 
     // Future service routes can be added here
   }
@@ -195,3 +207,17 @@ export class App {
 }
 
 export const app = new App();
+
+// Start the server
+if (require.main === module) {
+  // Initialize database connections first
+  import('./config/database').then(async ({ databaseManager }) => {
+    try {
+      await databaseManager.initialize();
+      app.start();
+    } catch (error) {
+      console.error('Failed to initialize databases, starting without them:', error);
+      app.start();
+    }
+  });
+}

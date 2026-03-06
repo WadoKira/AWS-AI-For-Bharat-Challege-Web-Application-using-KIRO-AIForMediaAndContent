@@ -8,10 +8,26 @@ import { AuthenticationService } from './authentication.service';
 import { logger } from '@/utils/logger';
 
 export class AuthenticationController {
-  private authService: AuthenticationService;
+  private authService: AuthenticationService | null = null;
+  private initPromise: Promise<void> | null = null;
 
   constructor(authService?: AuthenticationService) {
-    this.authService = authService || AuthenticationService.getInstance();
+    if (authService) {
+      this.authService = authService;
+    } else {
+      this.initPromise = this.initializeAuthService();
+    }
+  }
+
+  private async initializeAuthService(): Promise<void> {
+    this.authService = await AuthenticationService.getInstance();
+  }
+
+  private async ensureInitialized(): Promise<void> {
+    if (this.initPromise) {
+      await this.initPromise;
+      this.initPromise = null;
+    }
   }
 
   /**
@@ -19,6 +35,7 @@ export class AuthenticationController {
    */
   register = async (req: Request, res: Response): Promise<void> => {
     try {
+      await this.ensureInitialized();
       const { username, email, password } = req.body;
 
       // Validate input
@@ -57,6 +74,7 @@ export class AuthenticationController {
    */
   login = async (req: Request, res: Response): Promise<void> => {
     try {
+      await this.ensureInitialized();
       const { username, password } = req.body;
 
       // Validate input
@@ -103,6 +121,7 @@ export class AuthenticationController {
    */
   setupMFA = async (req: Request, res: Response): Promise<void> => {
     try {
+      await this.ensureInitialized();
       const userId = (req as any).userId;
 
       if (!userId) {
@@ -135,6 +154,7 @@ export class AuthenticationController {
    */
   verifyMFA = async (req: Request, res: Response): Promise<void> => {
     try {
+      await this.ensureInitialized();
       const { pendingToken, code } = req.body;
 
       // Validate input
@@ -178,6 +198,7 @@ export class AuthenticationController {
    */
   validateSession = async (req: Request, res: Response): Promise<void> => {
     try {
+      await this.ensureInitialized();
       const { sessionToken } = req.body;
 
       if (!sessionToken) {
@@ -208,6 +229,7 @@ export class AuthenticationController {
    */
   getCurrentUser = async (req: Request, res: Response): Promise<void> => {
     try {
+      await this.ensureInitialized();
       const userId = (req as any).userId;
 
       if (!userId) {
@@ -252,6 +274,9 @@ export class AuthenticationController {
    * Get authentication service instance
    */
   getAuthService(): AuthenticationService {
+    if (!this.authService) {
+      throw new Error('AuthenticationService not initialized');
+    }
     return this.authService;
   }
 }

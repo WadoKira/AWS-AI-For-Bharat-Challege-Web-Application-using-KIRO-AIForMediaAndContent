@@ -25,12 +25,6 @@ function App() {
   }, []);
 
   const checkAuth = async () => {
-    // Temporarily disable auth check for testing
-    setIsAuthenticated(true);
-    setUser({ username: 'TestUser' });
-    setLoading(false);
-    return;
-    
     const token = localStorage.getItem('sessionToken');
     if (token) {
       try {
